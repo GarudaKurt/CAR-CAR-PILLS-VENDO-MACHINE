@@ -4,11 +4,13 @@
 
 namespace {
 constexpr uint32_t kButtonDebounceMs = 35UL;
+constexpr uint32_t kNavigationHoldMs = 3000UL;
+constexpr uint32_t kNavigationRepeatMs = 400UL;
 constexpr uint32_t kTestModeMinMs = 3000UL;
 constexpr uint32_t kProductionModeMinMs = 5000UL;
 constexpr uint32_t kMenuHoldMs = 15000UL;
 
-const uint8_t kMenuButtonPins[] = {BtnNext, BtnPrevious, BtnSave, BtnBack};
+const uint8_t kMenuButtonPins[] = {BtnNext, BtnEnter, BtnSave, BtnBack};
 const uint8_t kIntervalChoices[] = {4, 6, 8, 12};
 const uint8_t kDurationValues[3][3] = {{1, 3, 5}, {1, 2, 3}, {1, 6, 12}};
 
@@ -83,15 +85,44 @@ void DisplayController::setLine(uint8_t row, const char *text) {
 void DisplayController::updateButtons() {
   for (uint8_t i = 0; i < 4; ++i) {
     pressEvent_[i] = false;
-    const bool raw = digitalRead(kMenuButtonPins[i]) != LOW;
-    if (raw != lastRaw_[i]) {
-      lastRaw_[i] = raw;
+    const bool rawReleased = digitalRead(kMenuButtonPins[i]) != LOW;
+    if (rawReleased != lastRaw_[i]) {
+      lastRaw_[i] = rawReleased;
       changedAt_[i] = millis();
     }
     if ((uint32_t)(millis() - changedAt_[i]) >= kButtonDebounceMs &&
-        stablePressed_[i] != !raw) {
-      stablePressed_[i] = !raw;
-      pressEvent_[i] = stablePressed_[i];
+        stablePressed_[i] != !rawReleased) {
+      stablePressed_[i] = !rawReleased;
+      if (i == 0) {
+        if (stablePressed_[i]) {
+          nextPressedAt_ = millis();
+          nextLongTriggered_ = false;
+        } else {
+          // A short NEXT tap acts once on release. A long hold has already
+          // navigated and must not add an extra short-press movement.
+          if (!nextLongTriggered_) pressEvent_[i] = true;
+          nextLongTriggered_ = false;
+        }
+      } else {
+        // ENTER, SAVE, and BACK use debounced press-edge events.
+        pressEvent_[i] = stablePressed_[i];
+      }
+    }
+
+    // Suppress repeats as soon as release is detected, even while its debounce
+    // interval is still settling.
+    if (i == 0 && stablePressed_[i] && !lastRaw_[i]) {
+      const uint32_t now = millis();
+      const uint32_t heldMs = (uint32_t)(now - nextPressedAt_);
+      if (!nextLongTriggered_ && heldMs >= kNavigationHoldMs) {
+        nextLongTriggered_ = true;
+        nextRepeatAt_ = now + kNavigationRepeatMs;
+        pressEvent_[i] = true;
+      } else if (nextLongTriggered_ &&
+                 (int32_t)(now - nextRepeatAt_) >= 0) {
+        nextRepeatAt_ = now + kNavigationRepeatMs;
+        pressEvent_[i] = true;
+      }
     }
   }
 }
@@ -137,10 +168,9 @@ void DisplayController::handleModeButton(Schedule &schedule) {
   modeHandled_ = false;
 }
 
-void DisplayController::moveSelection(int8_t direction, uint8_t count) {
+void DisplayController::moveSelection(uint8_t count) {
   if (count == 0) return;
-  if (direction > 0) selection_ = (selection_ + 1) % count;
-  else selection_ = (selection_ + count - 1) % count;
+  selection_ = (selection_ + 1) % count;
 }
 
 void DisplayController::showNotice(const char *line1, const char *line2,
@@ -157,9 +187,10 @@ void DisplayController::showNotice(const char *line1, const char *line2,
 
 void DisplayController::handleMenuButtons(Schedule &schedule) {
   const bool next = pressEvent_[0];
-  const bool previous = pressEvent_[1];
+  const bool enter = pressEvent_[1];
   const bool save = pressEvent_[2];
   const bool back = pressEvent_[3];
+  const bool confirmSelection = enter || save;
 
   if (screen_ == Screen::Normal) {
     if (save) schedule.acknowledgeCurrent();
@@ -168,9 +199,8 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
   if (screen_ == Screen::Notice) return;
 
   if (screen_ == Screen::MainMenu) {
-    if (next) moveSelection(1, 3);
-    if (previous) moveSelection(-1, 3);
-    if (save) {
+    if (next) moveSelection(3);
+    if (confirmSelection) {
       if (selection_ == 0) {
         screen_ = Screen::SelectInterval;
         selection_ = 0;
@@ -190,9 +220,8 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
   }
 
   if (screen_ == Screen::SelectInterval) {
-    if (next) moveSelection(1, 4);
-    if (previous) moveSelection(-1, 4);
-    if (save) {
+    if (next) moveSelection(4);
+    if (confirmSelection) {
       intervalSelection_ = selection_;
       selection_ = 0;
       screen_ = Screen::SelectDurationType;
@@ -202,9 +231,8 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
   }
 
   if (screen_ == Screen::SelectDurationType) {
-    if (next) moveSelection(1, 3);
-    if (previous) moveSelection(-1, 3);
-    if (save) {
+    if (next) moveSelection(3);
+    if (confirmSelection) {
       durationTypeSelection_ = selection_;
       durationValueSelection_ = 0;
       selection_ = 0;
@@ -219,9 +247,8 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
 
   if (screen_ == Screen::SelectDurationValue) {
     const uint8_t count = durationOptionCount(durationTypeSelection_);
-    if (next) moveSelection(1, count);
-    if (previous) moveSelection(-1, count);
-    if (save) {
+    if (next) moveSelection(count);
+    if (confirmSelection) {
       durationValueSelection_ = selection_;
       screen_ = Screen::SaveConfirm;
     }
@@ -259,8 +286,7 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
   if (screen_ == Screen::ScheduleList) {
     const uint8_t count = schedule.scheduleCount();
     if (next && count) viewIndex_ = (viewIndex_ + 1) % count;
-    if (previous && count) viewIndex_ = (viewIndex_ + count - 1) % count;
-    if (save && count) {
+    if (confirmSelection && count) {
       detailPage_ = 0;
       screen_ = Screen::ScheduleDetails;
     }
@@ -269,8 +295,8 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
   }
 
   if (screen_ == Screen::ScheduleDetails) {
-    if (next || previous) detailPage_ ^= 1;
-    if (save) screen_ = Screen::DeleteConfirm;
+    if (next) detailPage_ ^= 1;
+    if (confirmSelection) screen_ = Screen::DeleteConfirm;
     if (back) screen_ = Screen::ScheduleList;
     return;
   }
@@ -292,8 +318,15 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
 void DisplayController::renderOptions(const char *title, uint8_t count) {
   setLine(0, title);
   char line[LCD_COLUMNS + 1];
+  uint8_t firstVisible = 0;
+  if (count > 3 && selection_ >= 3) firstVisible = selection_ - 2;
+
   for (uint8_t row = 0; row < 3; ++row) {
-    const uint8_t option = (selection_ + row) % count;
+    const uint8_t option = firstVisible + row;
+    if (option >= count) {
+      setLine(row + 1, "");
+      continue;
+    }
     const char *label = "";
     if (screen_ == Screen::MainMenu) {
       static const char *mainOptions[] = {"Add Schedule", "View Schedules", "Exit"};
@@ -312,7 +345,7 @@ void DisplayController::renderOptions(const char *title, uint8_t count) {
       label = line;
     }
     char rowText[LCD_COLUMNS + 1];
-    snprintf(rowText, sizeof(rowText), "%c %s", row == 0 ? '>' : ' ', label);
+    snprintf(rowText, sizeof(rowText), "%c %s", option == selection_ ? '>' : ' ', label);
     setLine(row + 1, rowText);
   }
 }
@@ -374,7 +407,7 @@ void DisplayController::renderScheduleList(Schedule &schedule) {
   setLine(1, line);
   snprintf(line, sizeof(line), "ID:%u Every %uh", record.id, record.intervalHours);
   setLine(2, line);
-  setLine(3, "SAVE:Details BACK");
+  setLine(3, "ENTER:Details BACK");
 }
 
 void DisplayController::renderScheduleDetails(Schedule &schedule) {
@@ -410,7 +443,7 @@ void DisplayController::renderScheduleDetails(Schedule &schedule) {
     snprintf(nextLine, sizeof(nextLine), "%s %s",
              record.reminderPending ? "Pending" : "Next", line);
     setLine(2, nextLine);
-    setLine(3, "SAVE:Delete BACK");
+    setLine(3, "ENTER:Delete BACK");
   }
 }
 

@@ -28,7 +28,7 @@ enum class DurationType : uint8_t { Days, Weeks, Months };
 
 // Menu controls and the separate mode/menu-entry button.
 #define BtnNext 41
-#define BtnPrevious 43
+#define BtnEnter 43
 #define BtnSave 45
 #define BtnBack 47
 #define BtnMode 39

@@ -20,7 +20,7 @@ The sketch reads but does not set the DS3231 clock. Set its date and time before
 | Function | Pin |
 | --- | ---: |
 | NEXT button | 41 |
-| PREVIOUS button | 43 |
+| ENTER / select button | 43 |
 | SAVE / confirm / reminder acknowledgment button | 45 |
 | BACK / cancel button | 47 |
 | MODE / schedule-menu button | 39 |
@@ -58,12 +58,12 @@ Mode is retained in EEPROM. Mode changes are ignored while a reminder is pending
 
 | Button | Menu action |
 | --- | --- |
-| NEXT, pin 41 | Move to the next option or schedule |
-| PREVIOUS, pin 43 | Move to the previous option or schedule |
-| SAVE, pin 45 | Confirm, open details, delete after confirmation, or acknowledge a due reminder on the normal screen |
+| NEXT, pin 41 | Move the cursor to the next option or schedule; wraps from the last item to the first |
+| ENTER, pin 43 | Select the highlighted menu option or open its details |
+| SAVE, pin 45 | Save the configured schedule, confirm deletion, acknowledge a due reminder, and retain existing menu-confirm actions |
 | BACK, pin 47 | Return to the previous screen or cancel |
 
-Buttons are debounced in software. Menu navigation uses short presses. In normal operation, pressing SAVE acknowledges the current due reminder; the buzzer continues until acknowledgment.
+Buttons are debounced in software. A short NEXT press moves one option on release. Holding NEXT for 3 seconds moves once, then repeats every 400 ms until release. Long holds do not add an extra short-press move. ENTER selects options on its debounced press edge. SAVE remains accepted for the existing menu-confirm actions, saves a configured schedule, confirms deletion, and acknowledges a due reminder on the normal screen.
 
 ## Schedule menu
 
@@ -96,19 +96,19 @@ MAIN MENU
     +-- Exit
 ```
 
-The 20×4 LCD shows three options at a time when a list is longer than the available rows. The `>` marker identifies the selected option; use NEXT/PREVIOUS to scroll.
+The 20×4 LCD shows three options at a time when a list is longer than the available rows. The `>` marker moves with the selected option. Use NEXT to move downward and wrap to the first option after the last; press ENTER to select.
 
 To add a schedule:
 
 1. Select **Add Schedule** and press SAVE.
-2. Choose one fixed interval: **4, 6, 8, or 12 hours**. Press SAVE. The menu automatically proceeds to duration selection.
-3. Choose **Days**, **Weeks**, or **Months** and press SAVE.
-4. Choose a duration and press SAVE: Days are 1, 3, or 5; Weeks are 1, 2, or 3; Months are 1, 6, or 12.
+2. Choose one fixed interval: **4, 6, 8, or 12 hours**. Press ENTER. The menu automatically proceeds to duration selection.
+3. Choose **Days**, **Weeks**, or **Months** and press ENTER.
+4. Choose a duration and press ENTER: Days are 1, 3, or 5; Weeks are 1, 2, or 3; Months are 1, 6, or 12.
 5. Review the summary and press SAVE to create the schedule. BACK returns to the previous step.
 
 The schedule starts at the DS3231's current date and time. Its first reminder is due one selected interval later. Its expiration timestamp is the activation time plus the selected duration. Month durations use calendar months and clamp to the last day of the target month when necessary (for example, January 31 plus one month expires on February's last day).
 
-Select **View Schedules** to browse active schedules. Open a schedule with SAVE; NEXT/PREVIOUS switch between its detail pages. From the details page, SAVE opens a delete confirmation. SAVE confirms deletion; BACK cancels. Expired schedules are removed from EEPROM automatically.
+Select **View Schedules** with ENTER to browse active schedules. NEXT moves between schedules and detail pages. Press ENTER to open details or choose Delete; SAVE remains an alternate menu-confirm action and confirms deletion. BACK cancels. Expired schedules are removed from EEPROM automatically.
 
 The firmware stores up to 12 active schedule records. Each record has a unique ID, interval, duration type/value, RTC start and expiration timestamps, next reminder time, and pending-reminder state. The EEPROM database has a version and checksum. Active schedules and pending reminders are restored after restart; a restored pending reminder still requires a fresh SAVE acknowledgment.
 
