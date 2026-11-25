@@ -63,6 +63,7 @@ class Schedule {
 
   Database database_{};
   bool rtcReady_ = false;
+  bool rtcStarted_ = false;
   bool hasPolledRtc_ = false;
   uint32_t lastRtcPoll_ = 0;
   uint32_t currentEpoch_ = 0;

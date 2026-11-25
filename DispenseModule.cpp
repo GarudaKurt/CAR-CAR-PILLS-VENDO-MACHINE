@@ -17,21 +17,8 @@ uint8_t Controller::servoPin(TimeSchedule interval) const {
   return 0;
 }
 
-uint8_t Controller::sensorPin(TimeSchedule interval) const {
-  switch (interval) {
-    case TimeSchedule::EveryFourHr: return IRFourHr;
-    case TimeSchedule::EverySixHr: return IRSixHr;
-    case TimeSchedule::EveryEightHr: return IREightHr;
-    case TimeSchedule::EveryTwelveHr: return IRTwelveHr;
-  }
-  return 0;
-}
-
 void Controller::begin() {
-  pinMode(IRFourHr, INPUT_PULLUP);
-  pinMode(IRSixHr, INPUT_PULLUP);
-  pinMode(IREightHr, INPUT_PULLUP);
-  pinMode(IRTwelveHr, INPUT_PULLUP);
+  pinMode(IR_SHARED, INPUT_PULLUP);
   medicationServo_.detach();
   spoonServo_.attach(ServoSpoon);
   spoonServo_.write(SPOON_HOME);
@@ -43,7 +30,7 @@ void Controller::begin() {
   pinMode(LEDred, OUTPUT);
   digitalWrite(LEDgreen, HIGH);
   digitalWrite(LEDred, LOW);
-  Serial.println(F("Dispensing controller ready; medication servo attaches only after SAVE acknowledgment."));
+  Serial.println(F("Dispensing controller ready; one medication servo at a time, shared IR sensor on pin 10."));
 }
 
 void Controller::enterAwaitAcknowledgment(const ScheduleRecord &record) {
@@ -61,7 +48,6 @@ void Controller::enterAwaitAcknowledgment(const ScheduleRecord &record) {
 void Controller::startDispensing(const ScheduleRecord &record) {
   const TimeSchedule interval = (TimeSchedule)record.intervalHours;
   activeServoPin_ = servoPin(interval);
-  activeSensorPin_ = sensorPin(interval);
   activeScheduleId_ = record.id;
   Serial.print(F("Attaching servo pin ")); Serial.println(activeServoPin_);
   medicationServo_.attach(activeServoPin_);
@@ -84,7 +70,6 @@ void Controller::finishCurrent(Schedule &schedule, bool success) {
   schedule.completeCurrent(activeScheduleId_);
   activeScheduleId_ = 0;
   activeServoPin_ = 0;
-  activeSensorPin_ = 0;
   state_ = State::Ready;
 }
 
@@ -115,8 +100,8 @@ void Controller::loop(Schedule &schedule) {
   }
 
   if (state_ == State::Dispensing) {
-    if (digitalRead(activeSensorPin_) == IR_ACTIVE_LEVEL) {
-      Serial.print(F("Pill detected by IR pin ")); Serial.print(activeSensorPin_);
+    if (digitalRead(IR_SHARED) == IR_ACTIVE_LEVEL) {
+      Serial.print(F("Item detected by shared IR sensor on pin ")); Serial.print(IR_SHARED);
       Serial.println(F("; medication servo detached."));
       medicationServo_.detach();
       spoonServo_.write(SPOON_DISPENSE);

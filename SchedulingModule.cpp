@@ -1,4 +1,5 @@
 #include "SchedulingModule.h"
+#include "RTClib.h"
 #include <Wire.h>
 #include <stddef.h>
 #include <string.h>
@@ -6,10 +7,6 @@
 namespace {
 constexpr uint8_t kStatusActive = 1;
 constexpr uint8_t kStatusExpired = 2;
-
-uint8_t fromBcd(uint8_t value) {
-  return (value >> 4) * 10 + (value & 0x0F);
-}
 
 bool leapYear(uint16_t year) {
   return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
@@ -62,6 +59,8 @@ void printDateTime(uint32_t epoch) {
   if (second < 10) Serial.print('0'); Serial.print(second);
 }
 }
+
+RTC_DS3231 rtc;
 
 const char *Schedule::scheduleName(TimeSchedule interval) {
   switch (interval) {
@@ -162,40 +161,10 @@ void Schedule::loadDatabase() {
 }
 
 bool Schedule::readRtc(uint32_t &epoch) const {
-  Wire.beginTransmission(0x68);
-  Wire.write((uint8_t)0x00);
-  if (Wire.endTransmission(false) != 0 ||
-      Wire.requestFrom((uint8_t)0x68, (uint8_t)7) != 7) return false;
-
-  const uint8_t rawSecond = Wire.read();
-  const uint8_t rawMinute = Wire.read();
-  const uint8_t rawHour = Wire.read();
-  Wire.read();
-  const uint8_t rawDay = Wire.read();
-  const uint8_t rawMonth = Wire.read();
-  const uint8_t rawYear = Wire.read();
-
-  Wire.beginTransmission(0x68);
-  Wire.write((uint8_t)0x0F);
-  if (Wire.endTransmission(false) != 0 ||
-      Wire.requestFrom((uint8_t)0x68, (uint8_t)1) != 1) return false;
-  if (Wire.read() & 0x80) return false; // DS3231 oscillator-stop flag
-
-  const uint8_t second = fromBcd(rawSecond & 0x7F);
-  const uint8_t minute = fromBcd(rawMinute & 0x7F);
-  uint8_t hour;
-  if (rawHour & 0x40) {
-    hour = fromBcd(rawHour & 0x1F) % 12;
-    if (rawHour & 0x20) hour += 12;
-  } else {
-    hour = fromBcd(rawHour & 0x3F);
-  }
-  const uint8_t day = fromBcd(rawDay & 0x3F);
-  const uint8_t month = fromBcd(rawMonth & 0x1F);
-  const uint16_t year = 2000 + fromBcd(rawYear);
-  if (second > 59 || minute > 59 || hour > 23 || month < 1 || month > 12 ||
-      day < 1 || day > daysInMonth(year, month)) return false;
-  epoch = toEpoch(year, month, day, hour, minute, second);
+  if (!rtcStarted_ || rtc.lostPower()) return false;
+  const DateTime now = rtc.now();
+  if (!now.isValid()) return false;
+  epoch = now.secondstime(); // RTClib seconds since 2000-01-01
   return true;
 }
 
@@ -217,6 +186,9 @@ uint32_t Schedule::expirationFrom(uint32_t startEpoch, DurationType type,
 
 void Schedule::begin() {
   Wire.begin();
+  rtcStarted_ = rtc.begin();
+  if (!rtcStarted_) Serial.println(F("ERROR: DS3231 not found; RTC scheduling unavailable."));
+  else if (rtc.lostPower()) Serial.println(F("ERROR: DS3231 lost power; set its clock before scheduling."));
   loadDatabase();
   Serial.print(F("Medication scheduler ready; mode="));
   Serial.println(isTestMode() ? F("TEST") : F("PRODUCTION"));

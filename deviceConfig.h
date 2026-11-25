@@ -17,17 +17,14 @@ enum class TimeSchedule : uint8_t {
 
 enum class DurationType : uint8_t { Days, Weeks, Months };
 
-// Preserve the existing 4-hour and 8-hour servo/sensor wiring.
+// Medication servo wiring. All schedules share the single IR sensor below.
 #define ServoFourHr 5
 #define ServoSixHr 6
 #define ServoEightHr 4
 #define ServoTwelveHr 7
 #define ServoSpoon 3
 
-#define IRFourHr 11
-#define IRSixHr 12
-#define IREightHr 10
-#define IRTwelveHr 13
+#define IR_SHARED 10
 
 // Menu controls and the separate mode/menu-entry button.
 #define BtnNext 41

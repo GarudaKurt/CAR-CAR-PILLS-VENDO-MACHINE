@@ -5,9 +5,11 @@ Arduino Mega-class pill reminder controller with a DS3231 RTC, 20×4 I²C LCD, m
 ## Hardware and libraries
 
 - Arduino Mega 2560 or compatible board with the listed pins and internal EEPROM.
-- DS3231 RTC connected over I²C. The sketch reads its registers through Arduino's built-in `Wire` library; a separate `DS3231.h` library is not required.
+- DS3231 RTC connected over I²C and Adafruit `RTClib` (`#include "RTClib.h"`, `RTC_DS3231 rtc`). The scheduler uses `rtc.begin()`, `rtc.lostPower()`, and `rtc.now()` for RTC setup and time reads.
 - 20×4 I²C LCD and the `LiquidCrystal_I2C` Arduino library.
-- Four continuous-rotation medication servos, one Spoon servo, four active-low IR sensors, five buttons, a buzzer, a relay, and LEDs.
+- Four continuous-rotation medication servos, one Spoon servo, one shared active-low IR sensor, five buttons, a buzzer, a relay, and LEDs.
+
+Install Adafruit RTClib and its Adafruit BusIO dependency through the Arduino Library Manager.
 
 The LCD address defaults to `0x27`. Change `LCD_I2C_ADDRESS` in `deviceConfig.h` to `0x3F` if that is the address of your LCD backpack. The RTC uses I²C address `0x68`. Connect the RTC and LCD to the board's SDA/SCL pins and share ground. On a Mega 2560, SDA/SCL are pins 20/21.
 
@@ -22,15 +24,22 @@ The sketch reads but does not set the DS3231 clock. Set its date and time before
 | SAVE / confirm / reminder acknowledgment button | 45 |
 | BACK / cancel button | 47 |
 | MODE / schedule-menu button | 39 |
-| Every 4 hours servo / IR sensor | 5 / 11 |
-| Every 6 hours servo / IR sensor | 6 / 12 |
-| Every 8 hours servo / IR sensor | 4 / 10 |
-| Every 12 hours servo / IR sensor | 7 / 13 |
+| Every 4 hours medication servo | 5 |
+| Every 6 hours medication servo | 6 |
+| Every 8 hours medication servo | 4 |
+| Every 12 hours medication servo | 7 |
+| Shared IR item sensor (all medication servos) | 10 |
 | Spoon servo | 3 |
 | Relay / buzzer | 40 / 46 |
 | Green LED / red LED | 49 / 48 |
 
-All buttons use `INPUT_PULLUP`: connect one side to the assigned pin and the other side to GND. A pressed button reads LOW. The IR sensors are configured active-low; change `IR_ACTIVE_LEVEL` in `deviceConfig.h` if your sensor output polarity differs.
+All buttons use `INPUT_PULLUP`: connect one side to the assigned pin and the other side to GND. A pressed button reads LOW. The shared IR sensor is configured active-low; change `IR_ACTIVE_LEVEL` in `deviceConfig.h` if its output polarity differs.
+
+### Shared IR sensor wiring and behavior
+
+Use one IR sensor only. Connect its digital output to **pin 10**, power it according to the sensor module's rating, and connect its ground to the controller ground. Position the sensor where pills from every dispensing mechanism pass through its detection area. The former per-servo IR pins 11, 12, and 13 are not used as IR inputs.
+
+The controller reads the shared sensor only while a medication servo is dispensing. Since dispensing is serialized, a detection stops the one active servo by detaching it; the other servos remain detached. If the sensor does not detect an item within 30 seconds, the active servo is detached by the timeout.
 
 ## Button controls
 
@@ -116,7 +125,7 @@ TEST mode preserves the selected 4/6/8/12-hour configuration while shortening th
 
 ## Dispensing behavior
 
-When a schedule becomes due, the scheduler records one pending reminder and the controller sounds the buzzer. Press SAVE on the normal screen to acknowledge it. The interval selects the matching medication servo and IR sensor. The servo attaches to dispense and detaches when its IR sensor detects a pill. If no pill is detected within 30 seconds, the servo detaches and that request ends without retrying.
+When a schedule becomes due, the scheduler records one pending reminder and the controller sounds the buzzer. Press SAVE on the normal screen to acknowledge it. The interval selects the matching medication servo. Only one medication servo can run at a time; the shared IR sensor on pin 10 is monitored while it runs and detaches the active servo as soon as an item is detected. If no item is detected within 30 seconds, the active servo detaches and that request ends without retrying.
 
 After an IR hit, the Spoon moves to 180°, holds for 4 seconds, and returns to 0°. The disinfection relay then runs for 10 seconds and turns off. Multiple due schedules are handled one at a time. Missed intervals are skipped; unacknowledged pending reminders expire after one interval and never cause automatic dispensing.
 
