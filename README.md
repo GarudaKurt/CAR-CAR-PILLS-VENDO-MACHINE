@@ -15,23 +15,33 @@ The LCD address defaults to `0x27`. Change `LCD_I2C_ADDRESS` in `deviceConfig.h`
 
 The sketch reads but does not set the DS3231 clock. Set its date and time before use and clear its oscillator-stop flag. Scheduling pauses if the RTC is missing, invalid, or has its oscillator-stop flag set.
 
-## Pin assignments
+## Pin assignments and jumper wire colors
 
-| Function | Pin |
-| --- | ---: |
-| NEXT button | 41 |
-| ENTER / select button | 43 |
-| SAVE / confirm / reminder acknowledgment button | 45 |
-| BACK / cancel button | 47 |
-| MODE / schedule-menu button | 39 |
-| Every 4 hours medication servo | 5 |
-| Every 6 hours medication servo | 6 |
-| Every 8 hours medication servo | 4 |
-| Every 12 hours medication servo | 7 |
-| Shared IR item sensor (all medication servos) | 10 |
-| Spoon servo | 3 |
-| Relay / buzzer | 40 / 46 |
-| Green LED / red LED | 49 / 48 |
+The table keeps the GPIO assignments used by the local firmware and applies the wire colors from the supplied remote README by component. Use the local pin numbers below when wiring this version.
+
+| Function | Mega pin | Jumper wire color |
+| --- | ---: | --- |
+| NEXT button | 41 | Yellow |
+| ENTER / select button | 43 | Green |
+| SAVE / confirm / reminder acknowledgment button | 45 | Blue |
+| BACK / cancel button | 47 | Violet |
+| MODE / schedule-menu button | 39 | Orange |
+| Every 4 hours medication servo signal | 5 | Green |
+| Every 6 hours medication servo signal | 6 | Yellow |
+| Every 8 hours medication servo signal | 4 | Blue |
+| Every 12 hours medication servo signal | 7 | Orange |
+| Shared IR item sensor output | 10 | Blue |
+| Spoon servo signal | 3 | Violet |
+| Disinfection relay control | 40 | Yellow |
+| Buzzer control | 46 | Green |
+| Green LED | 49 | Blue |
+| Red LED | 48 | Green |
+| LCD SDA | 20 (SDA) | Violet |
+| LCD SCL | 21 (SCL) | Gray |
+| DS3231 RTC SDA | 20 (SDA) | White |
+| DS3231 RTC SCL | 21 (SCL) | Brown |
+
+The LCD and RTC share the Mega's I²C bus: both SDA leads connect to pin 20 and both SCL leads connect to pin 21. The listed wire colors identify the individual jumper leads from the remote README; the signals remain electrically shared.
 
 All buttons use `INPUT_PULLUP`: connect one side to the assigned pin and the other side to GND. A pressed button reads LOW. The shared IR sensor is configured active-low; change `IR_ACTIVE_LEVEL` in `deviceConfig.h` if its output polarity differs.
 
