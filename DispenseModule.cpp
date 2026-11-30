@@ -1,6 +1,7 @@
 #include "DispenseModule.h"
 
 namespace {
+constexpr uint32_t kSpoonDelayMs = 2000UL;
 constexpr uint32_t kSpoonHoldMs = 4000UL;
 constexpr uint32_t kDisinfectionMs = 10000UL;
 constexpr uint32_t kReminderLedBlinkMs = 500UL;
@@ -102,13 +103,19 @@ void Controller::loop(Schedule &schedule) {
   if (state_ == State::Dispensing) {
     if (digitalRead(IR_SHARED) == IR_ACTIVE_LEVEL) {
       Serial.print(F("Item detected by shared IR sensor on pin ")); Serial.print(IR_SHARED);
-      Serial.println(F("; medication servo detached."));
+      Serial.println(F("; medication servo detached. Spoon will move after 2 seconds."));
       medicationServo_.detach();
-      spoonServo_.write(SPOON_DISPENSE);
-      Serial.println(F("Spoon servo to 180 degrees; holding for 4 seconds."));
       stateStarted_ = millis();
-      state_ = State::SpoonHold;
+      state_ = State::SpoonDelay;
     }
+  }
+
+  if (state_ == State::SpoonDelay &&
+      (uint32_t)(millis() - stateStarted_) >= kSpoonDelayMs) {
+    spoonServo_.write(SPOON_DISPENSE);
+    Serial.println(F("2-second IR response wait complete; Spoon servo to 180 degrees for 4 seconds."));
+    stateStarted_ = millis();
+    state_ = State::SpoonHold;
   }
 
   if (state_ == State::SpoonHold &&

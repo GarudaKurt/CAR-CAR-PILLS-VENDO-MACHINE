@@ -11,7 +11,9 @@ class Controller {
   void loop(Schedule &schedule);
 
  private:
-  enum class State : uint8_t { Ready, AwaitAcknowledgment, Dispensing, SpoonHold, RelayActive };
+  enum class State : uint8_t {
+    Ready, AwaitAcknowledgment, Dispensing, SpoonDelay, SpoonHold, RelayActive
+  };
   State state_ = State::Ready;
   Servo medicationServo_;
   Servo spoonServo_;

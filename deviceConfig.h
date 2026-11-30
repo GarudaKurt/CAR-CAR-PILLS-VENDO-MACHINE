@@ -46,7 +46,7 @@ enum class DurationType : uint8_t { Days, Weeks, Months };
 constexpr uint8_t SERVO_FORWARD = 180;
 constexpr uint8_t SERVO_REVERSE = 0;
 constexpr uint8_t SPOON_HOME = 0;
-constexpr uint8_t SPOON_DISPENSE = 180;
+constexpr uint8_t SPOON_DISPENSE = 110;  
 constexpr uint8_t IR_ACTIVE_LEVEL = LOW;
 
 #endif
