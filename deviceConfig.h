@@ -33,16 +33,18 @@ enum class DurationType : uint8_t { Days, Weeks, Months };
 #define BtnBack 47
 #define BtnMode 39
 
-#define LEDgreen 49
-#define LEDred 48
-#define Relay 40
-#define Buzzer 46
+#define LEDgreen 44
+#define LEDred 42
+#define Relay 48
+#define Buzzer 40
 
 #define LCD_I2C_ADDRESS 0x27
 #define LCD_COLUMNS 20
 #define LCD_ROWS 4
 
+// Continuous-rotation Servo.write() commands: 180 and 0 run in opposite directions.
 constexpr uint8_t SERVO_FORWARD = 180;
+constexpr uint8_t SERVO_REVERSE = 0;
 constexpr uint8_t SPOON_HOME = 0;
 constexpr uint8_t SPOON_DISPENSE = 180;
 constexpr uint8_t IR_ACTIVE_LEVEL = LOW;

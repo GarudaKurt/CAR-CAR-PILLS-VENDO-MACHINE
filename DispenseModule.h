@@ -18,13 +18,16 @@ class Controller {
   uint16_t activeScheduleId_ = 0;
   uint8_t activeServoPin_ = 0;
   uint32_t stateStarted_ = 0;
-  uint32_t lastBuzzerToggle_ = 0;
+  uint32_t buzzerStartedAt_ = 0;
+  uint32_t lastLedToggle_ = 0;
   bool buzzerOn_ = false;
+  bool redLedOn_ = false;
 
   uint8_t servoPin(TimeSchedule interval) const;
   void enterAwaitAcknowledgment(const ScheduleRecord &record);
   void startDispensing(const ScheduleRecord &record);
   void finishCurrent(Schedule &schedule, bool success);
+  void updateIndicators();
 };
 
 #endif

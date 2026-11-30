@@ -1,10 +1,11 @@
 #include "DispenseModule.h"
 
 namespace {
-constexpr uint32_t kDispenseTimeoutMs = 30000UL;
 constexpr uint32_t kSpoonHoldMs = 4000UL;
 constexpr uint32_t kDisinfectionMs = 10000UL;
-constexpr uint32_t kBuzzerPeriodMs = 500UL;
+constexpr uint32_t kReminderLedBlinkMs = 500UL;
+constexpr uint32_t kReminderBeepDurationMs = 120UL;
+constexpr unsigned int kReminderToneHz = 880;
 }
 
 uint8_t Controller::servoPin(TimeSchedule interval) const {
@@ -30,17 +31,19 @@ void Controller::begin() {
   pinMode(LEDred, OUTPUT);
   digitalWrite(LEDgreen, HIGH);
   digitalWrite(LEDred, LOW);
+  noTone(Buzzer);
   Serial.println(F("Dispensing controller ready; one medication servo at a time, shared IR sensor on pin 10."));
 }
 
 void Controller::enterAwaitAcknowledgment(const ScheduleRecord &record) {
   activeScheduleId_ = record.id;
   state_ = State::AwaitAcknowledgment;
-  lastBuzzerToggle_ = millis();
+  const uint32_t now = millis();
+  buzzerStartedAt_ = now;
+  lastLedToggle_ = now;
   buzzerOn_ = false;
-  digitalWrite(Buzzer, LOW);
-  digitalWrite(LEDgreen, LOW);
-  digitalWrite(LEDred, HIGH);
+  redLedOn_ = false;
+  noTone(Buzzer);
   Serial.print(F("Reminder active; waiting for SAVE acknowledgment, schedule #"));
   Serial.println(record.id);
 }
@@ -49,23 +52,25 @@ void Controller::startDispensing(const ScheduleRecord &record) {
   const TimeSchedule interval = (TimeSchedule)record.intervalHours;
   activeServoPin_ = servoPin(interval);
   activeScheduleId_ = record.id;
+  const uint8_t direction = (interval == TimeSchedule::EverySixHr ||
+                             interval == TimeSchedule::EveryEightHr)
+                                ? SERVO_REVERSE
+                                : SERVO_FORWARD;
   Serial.print(F("Attaching servo pin ")); Serial.println(activeServoPin_);
   medicationServo_.attach(activeServoPin_);
-  medicationServo_.write(SERVO_FORWARD);
-  Serial.print(F("Servo started for schedule #")); Serial.println(record.id);
-  stateStarted_ = millis();
+  medicationServo_.write(direction);
+  Serial.print(F("Servo started for schedule #")); Serial.print(record.id);
+  Serial.print(F("; direction command ")); Serial.println(direction);
   state_ = State::Dispensing;
   buzzerOn_ = false;
-  digitalWrite(Buzzer, LOW);
-  digitalWrite(LEDred, LOW);
+  noTone(Buzzer);
 }
 
 void Controller::finishCurrent(Schedule &schedule, bool success) {
   medicationServo_.detach();
   digitalWrite(Relay, LOW);
-  digitalWrite(Buzzer, LOW);
-  digitalWrite(LEDred, LOW);
-  digitalWrite(LEDgreen, HIGH);
+  noTone(Buzzer);
+  buzzerOn_ = false;
   if (success) Serial.println(F("Dispensing and disinfection workflow complete."));
   schedule.completeCurrent(activeScheduleId_);
   activeScheduleId_ = 0;
@@ -82,21 +87,16 @@ void Controller::loop(Schedule &schedule) {
 
   if (state_ == State::AwaitAcknowledgment) {
     if (!hasCurrent) {
-      digitalWrite(Buzzer, LOW);
-      digitalWrite(LEDred, LOW);
-      digitalWrite(LEDgreen, HIGH);
+      noTone(Buzzer);
+      buzzerOn_ = false;
       activeScheduleId_ = 0;
       state_ = State::Ready;
-      return;
+    } else {
+      if (currentRecord.id != activeScheduleId_)
+        enterAwaitAcknowledgment(currentRecord);
+      if (hasCurrent && schedule.isAcknowledged(currentRecord.id))
+        startDispensing(currentRecord);
     }
-    if (currentRecord.id != activeScheduleId_)
-      enterAwaitAcknowledgment(currentRecord);
-    if ((uint32_t)(millis() - lastBuzzerToggle_) >= kBuzzerPeriodMs) {
-      lastBuzzerToggle_ = millis();
-      buzzerOn_ = !buzzerOn_;
-      digitalWrite(Buzzer, buzzerOn_ ? HIGH : LOW);
-    }
-    if (schedule.isAcknowledged(currentRecord.id)) startDispensing(currentRecord);
   }
 
   if (state_ == State::Dispensing) {
@@ -108,11 +108,6 @@ void Controller::loop(Schedule &schedule) {
       Serial.println(F("Spoon servo to 180 degrees; holding for 4 seconds."));
       stateStarted_ = millis();
       state_ = State::SpoonHold;
-    } else if ((uint32_t)(millis() - stateStarted_) >= kDispenseTimeoutMs) {
-      Serial.print(F("ERROR: dispense timeout for schedule #"));
-      Serial.println(activeScheduleId_);
-      medicationServo_.detach();
-      finishCurrent(schedule, false);
     }
   }
 
@@ -131,4 +126,39 @@ void Controller::loop(Schedule &schedule) {
     digitalWrite(Relay, LOW);
     finishCurrent(schedule, true);
   }
+
+  updateIndicators();
+}
+
+void Controller::updateIndicators() {
+  const uint32_t now = millis();
+  if (state_ == State::AwaitAcknowledgment) {
+    digitalWrite(LEDgreen, LOW);
+    if ((uint32_t)(now - lastLedToggle_) >= kReminderLedBlinkMs) {
+      lastLedToggle_ = now;
+      redLedOn_ = !redLedOn_;
+      digitalWrite(LEDred, redLedOn_ ? HIGH : LOW);
+      if (redLedOn_) {
+        tone(Buzzer, kReminderToneHz);
+        buzzerOn_ = true;
+        buzzerStartedAt_ = now;
+      } else if (buzzerOn_) {
+        noTone(Buzzer);
+        buzzerOn_ = false;
+      }
+    }
+
+    if (buzzerOn_ &&
+        (uint32_t)(now - buzzerStartedAt_) >= kReminderBeepDurationMs) {
+      noTone(Buzzer);
+      buzzerOn_ = false;
+    }
+    return;
+  }
+
+  noTone(Buzzer);
+  buzzerOn_ = false;
+  redLedOn_ = state_ != State::Ready;
+  digitalWrite(LEDred, redLedOn_ ? HIGH : LOW);
+  digitalWrite(LEDgreen, state_ == State::Ready ? HIGH : LOW);
 }

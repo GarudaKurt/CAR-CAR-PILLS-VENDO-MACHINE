@@ -32,10 +32,10 @@ The table keeps the GPIO assignments used by the local firmware and applies the 
 | Every 12 hours medication servo signal | 7 | Orange |
 | Shared IR item sensor output | 10 | Blue |
 | Spoon servo signal | 3 | Violet |
-| Disinfection relay control | 40 | Yellow |
-| Buzzer control | 46 | Green |
-| Green LED | 49 | Blue |
-| Red LED | 48 | Green |
+| Disinfection relay control | 48 | Yellow |
+| Buzzer control | 40 | Green |
+| Green LED | 44 | Blue |
+| Red LED | 42 | Green |
 | LCD SDA | 20 (SDA) | Violet |
 | LCD SCL | 21 (SCL) | Gray |
 | DS3231 RTC SDA | 20 (SDA) | White |
@@ -49,7 +49,7 @@ All buttons use `INPUT_PULLUP`: connect one side to the assigned pin and the oth
 
 Use one IR sensor only. Connect its digital output to **pin 10**, power it according to the sensor module's rating, and connect its ground to the controller ground. Position the sensor where pills from every dispensing mechanism pass through its detection area. The former per-servo IR pins 11, 12, and 13 are not used as IR inputs.
 
-The controller reads the shared sensor only while a medication servo is dispensing. Since dispensing is serialized, a detection stops the one active servo by detaching it; the other servos remain detached. If the sensor does not detect an item within 30 seconds, the active servo is detached by the timeout.
+The controller reads the shared sensor only while a medication servo is dispensing. Since dispensing is serialized, the selected servo runs continuously until the shared IR sensor detects an item; that detection immediately detaches the active servo while the other servos remain detached. There is no elapsed-time stop for the medication servo. If the sensor does not detect an item, the servo continues running, so verify sensor alignment and operation before relying on the dispenser.
 
 ## Button controls
 
@@ -77,7 +77,7 @@ Buttons are debounced in software. A short NEXT press moves one option on releas
 
 ## Schedule menu
 
-Open the menu by holding MODE for 15 seconds. The menu includes **Add Schedule**, **View Schedules**, and **Exit**.
+Open the menu by holding MODE for 15 seconds. The main menu includes **Add Schedule**, **View Schedules**, **Delete Schedules**, and **Exit**.
 
 ### LCD menu flow
 
@@ -101,7 +101,12 @@ MAIN MENU
     |
     +-- View Schedules
     |      +-- View Details
-    |      +-- Delete Schedule (confirmation required)
+    |
+    +-- Delete Schedules
+    |      +-- Highlight a schedule with NEXT
+    |      +-- Press ENTER to open confirmation
+    |      +-- SAVE: confirm deletion
+    |      +-- BACK: cancel deletion
     |
     +-- Exit
 ```
@@ -118,7 +123,7 @@ To add a schedule:
 
 The schedule starts at the DS3231's current date and time. Its first reminder is due one selected interval later. Its expiration timestamp is the activation time plus the selected duration. Month durations use calendar months and clamp to the last day of the target month when necessary (for example, January 31 plus one month expires on February's last day).
 
-Select **View Schedules** with ENTER to browse active schedules. NEXT moves between schedules and detail pages. Press ENTER to open details or choose Delete; SAVE remains an alternate menu-confirm action and confirms deletion. BACK cancels. Expired schedules are removed from EEPROM automatically.
+Select **View Schedules** to browse active schedules and open their details. To remove one, select **Delete Schedules** from the main menu. The LCD shows up to three schedule choices with a `>` cursor; use NEXT to move the cursor through the list, then ENTER to open the confirmation prompt. Press SAVE to delete the highlighted schedule from EEPROM, or BACK to cancel and return to the delete list. When the final schedule is deleted, the controller returns to the main menu. Expired schedules are removed from EEPROM automatically.
 
 The firmware stores up to 12 active schedule records. Each record has a unique ID, interval, duration type/value, RTC start and expiration timestamps, next reminder time, and pending-reminder state. The EEPROM database has a version and checksum. Active schedules and pending reminders are restored after restart; a restored pending reminder still requires a fresh SAVE acknowledgment.
 
@@ -129,13 +134,13 @@ The firmware stores up to 12 active schedule records. Each record has a unique I
 | Every 4 Hours | 4 hours | 5 minutes |
 | Every 6 Hours | 6 hours | 6 minutes |
 | Every 8 Hours | 8 hours | 8 minutes |
-| Every 12 Hours | 12 hours | 12 minutes |
+| Every 12 Hours | 12 hours | 10 minutes |
 
-TEST mode preserves the selected 4/6/8/12-hour configuration while shortening the runtime interval. The existing 4-hour and 8-hour test mappings (5 and 8 minutes) are retained; the new 6- and 12-hour options use 6 and 12 minutes.
+TEST mode preserves the selected 4/6/8/12-hour configuration while shortening the runtime interval. The 4-hour and 8-hour mappings remain 5 and 8 minutes; the 6-hour interval is 6 minutes and the 12-hour interval is 10 minutes.
 
 ## Dispensing behavior
 
-When a schedule becomes due, the scheduler records one pending reminder and the controller sounds the buzzer. Press SAVE on the normal screen to acknowledge it. The interval selects the matching medication servo. Only one medication servo can run at a time; the shared IR sensor on pin 10 is monitored while it runs and detaches the active servo as soon as an item is detected. If no item is detected within 30 seconds, the active servo detaches and that request ends without retrying.
+In standby, the green LED on pin 44 stays on while the red LED on pin 42 and buzzer on pin 40 stay off. When a schedule becomes due, the controller blinks the red LED every 500 ms and plays a brief 880 Hz beep synchronized with each red-on pulse while waiting for acknowledgment. The beep lasts 120 ms, so it does not sound continuously. The buzzer stops when the reminder is acknowledged; red remains on during dispensing, and green returns when the workflow finishes. The interval selects the matching medication servo. The 4- and 12-hour servos use the forward command (`Servo.write(180)`); the 6- and 8-hour servos use the reverse command (`Servo.write(0)`). These are direction/speed commands for continuous-rotation servos, not exact angular positions. Only one medication servo can run at a time; the selected servo runs continuously until the shared IR sensor on pin 10 detects an item and detaches it. The medication servo has no elapsed-time stop; if the sensor fails to detect an item, the servo continues running.
 
 After an IR hit, the Spoon moves to 180°, holds for 4 seconds, and returns to 0°. The disinfection relay then runs for 10 seconds and turns off. Multiple due schedules are handled one at a time. Missed intervals are skipped; unacknowledged pending reminders expire after one interval and never cause automatic dispensing.
 
@@ -145,7 +150,7 @@ After an IR hit, the Spoon moves to 180°, holds for 4 seconds, and returns to 0
 
 The normal LCD screen shows the DS3231 date/time, `MODE: TEST` or `MODE: PRODUCTION`, the number of active schedules, and any due schedule. Menu screens show the available intervals, duration values, active schedule list, details, and delete confirmation.
 
-Open the Serial Monitor at **115200 baud** for RTC errors, mode changes, EEPROM schedule saves/deletes, reminder activation, acknowledgment, servo operation, IR detection, timeout, Spoon movement, and relay events.
+Open the Serial Monitor at **115200 baud** for RTC errors, mode changes, EEPROM schedule saves/deletes, reminder activation, acknowledgment, servo operation, IR detection, Spoon movement, and relay events.
 
 ## Code organization
 

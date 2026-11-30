@@ -199,7 +199,7 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
   if (screen_ == Screen::Notice) return;
 
   if (screen_ == Screen::MainMenu) {
-    if (next) moveSelection(3);
+    if (next) moveSelection(4);
     if (confirmSelection) {
       if (selection_ == 0) {
         screen_ = Screen::SelectInterval;
@@ -209,6 +209,13 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
           showNotice("NO ACTIVE SCHEDULES", "Use Add Schedule", "", Screen::MainMenu);
         } else {
           screen_ = Screen::ScheduleList;
+          viewIndex_ = 0;
+        }
+      } else if (selection_ == 2) {
+        if (schedule.scheduleCount() == 0) {
+          showNotice("NO ACTIVE SCHEDULES", "Nothing to delete", "", Screen::MainMenu);
+        } else {
+          screen_ = Screen::DeleteScheduleList;
           viewIndex_ = 0;
         }
       } else {
@@ -296,22 +303,64 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
 
   if (screen_ == Screen::ScheduleDetails) {
     if (next) detailPage_ ^= 1;
-    if (confirmSelection) screen_ = Screen::DeleteConfirm;
-    if (back) screen_ = Screen::ScheduleList;
+    if (confirmSelection || back) screen_ = Screen::ScheduleList;
+    return;
+  }
+
+  if (screen_ == Screen::DeleteScheduleList) {
+    const uint8_t count = schedule.scheduleCount();
+    if (count == 0) {
+      showNotice("NO ACTIVE SCHEDULES", "Nothing to delete", "", Screen::MainMenu);
+      return;
+    }
+    if (viewIndex_ >= count) viewIndex_ = count - 1;
+    if (next) viewIndex_ = (viewIndex_ + 1) % count;
+    if (enter) {
+      ScheduleRecord selected;
+      if (schedule.scheduleAt(viewIndex_, selected)) {
+        deleteScheduleId_ = selected.id;
+        screen_ = Screen::DeleteConfirm;
+      } else {
+        showNotice("SCHEDULE NOT FOUND", "List refreshed", "", Screen::DeleteScheduleList);
+      }
+    }
+    if (back) screen_ = Screen::MainMenu;
     return;
   }
 
   if (screen_ == Screen::DeleteConfirm) {
     if (save) {
-      const bool removed = schedule.deleteScheduleAt(viewIndex_);
-      if (removed && schedule.scheduleCount() > 0) {
-        if (viewIndex_ >= schedule.scheduleCount()) viewIndex_ = schedule.scheduleCount() - 1;
-        showNotice("SCHEDULE DELETED", "", "", Screen::ScheduleList);
-      } else {
+      bool removed = false;
+      uint8_t deletedIndex = 0;
+      for (uint8_t i = 0; i < schedule.scheduleCount(); ++i) {
+        ScheduleRecord candidate;
+        if (schedule.scheduleAt(i, candidate) && candidate.id == deleteScheduleId_) {
+          deletedIndex = i;
+          removed = schedule.deleteScheduleAt(i);
+          break;
+        }
+      }
+      viewIndex_ = deletedIndex;
+      const uint8_t remaining = schedule.scheduleCount();
+      deleteScheduleId_ = 0;
+      if (removed && remaining > 0) {
+        if (viewIndex_ >= remaining) viewIndex_ = remaining - 1;
+        showNotice("SCHEDULE DELETED", "", "", Screen::DeleteScheduleList);
+      } else if (removed) {
         showNotice("SCHEDULE DELETED", "No schedules remain", "", Screen::MainMenu);
+      } else {
+        if (remaining == 0) {
+          showNotice("SCHEDULE NOT FOUND", "No schedules remain", "", Screen::MainMenu);
+        } else {
+          if (viewIndex_ >= remaining) viewIndex_ = remaining - 1;
+          showNotice("SCHEDULE NOT FOUND", "List refreshed", "", Screen::DeleteScheduleList);
+        }
       }
     }
-    if (back) screen_ = Screen::ScheduleDetails;
+    else if (back) {
+      deleteScheduleId_ = 0;
+      screen_ = Screen::DeleteScheduleList;
+    }
   }
 }
 
@@ -329,7 +378,9 @@ void DisplayController::renderOptions(const char *title, uint8_t count) {
     }
     const char *label = "";
     if (screen_ == Screen::MainMenu) {
-      static const char *mainOptions[] = {"Add Schedule", "View Schedules", "Exit"};
+      static const char *mainOptions[] = {
+        "Add Schedule", "View Schedules", "Delete Schedules", "Exit"
+      };
       label = mainOptions[option];
     } else if (screen_ == Screen::SelectInterval) {
       snprintf(line, sizeof(line), "Every %u Hours", kIntervalChoices[option]);
@@ -443,7 +494,36 @@ void DisplayController::renderScheduleDetails(Schedule &schedule) {
     snprintf(nextLine, sizeof(nextLine), "%s %s",
              record.reminderPending ? "Pending" : "Next", line);
     setLine(2, nextLine);
-    setLine(3, "ENTER:Delete BACK");
+    setLine(3, "NEXT:More ENT:List");
+  }
+}
+
+void DisplayController::renderDeleteScheduleList(Schedule &schedule) {
+  const uint8_t count = schedule.scheduleCount();
+  if (count == 0) {
+    setLine(0, "DELETE SCHEDULES");
+    setLine(1, "No active schedules");
+    setLine(2, "BACK: Main menu");
+    setLine(3, "");
+    return;
+  }
+
+  if (viewIndex_ >= count) viewIndex_ = count - 1;
+  setLine(0, "NEXT:MOVE ENTER:DEL");
+
+  uint8_t firstVisible = 0;
+  if (count > 3 && viewIndex_ >= 3) firstVisible = viewIndex_ - 2;
+  char line[LCD_COLUMNS + 1];
+  for (uint8_t row = 0; row < 3; ++row) {
+    const uint8_t index = firstVisible + row;
+    ScheduleRecord record;
+    if (index >= count || !schedule.scheduleAt(index, record)) {
+      setLine(row + 1, "");
+      continue;
+    }
+    snprintf(line, sizeof(line), "%c ID:%u Every %uh",
+             index == viewIndex_ ? '>' : ' ', record.id, record.intervalHours);
+    setLine(row + 1, line);
   }
 }
 
@@ -454,7 +534,7 @@ void DisplayController::render(Schedule &schedule) {
       renderNormal(schedule);
       break;
     case Screen::MainMenu:
-      renderOptions("MAIN MENU", 3);
+      renderOptions("MAIN MENU", 4);
       break;
     case Screen::SelectInterval:
       renderOptions("SELECT TIME INTERVAL", 4);
@@ -485,16 +565,25 @@ void DisplayController::render(Schedule &schedule) {
     case Screen::ScheduleDetails:
       renderScheduleDetails(schedule);
       break;
+    case Screen::DeleteScheduleList:
+      renderDeleteScheduleList(schedule);
+      break;
     case Screen::DeleteConfirm: {
-      ScheduleRecord record;
-      setLine(0, "DELETE SCHEDULE?");
-      if (schedule.scheduleAt(viewIndex_, record))
-        snprintf(line, sizeof(line), "Schedule ID:%u", record.id);
-      else
-        snprintf(line, sizeof(line), "Already removed");
+      setLine(0, "ARE YOU SURE DELETE?");
+      snprintf(line, sizeof(line), "Schedule ID:%u", deleteScheduleId_);
       setLine(1, line);
-      setLine(2, "SAVE: YES");
-      setLine(3, "BACK: NO");
+      bool selectedScheduleFound = false;
+      for (uint8_t i = 0; i < schedule.scheduleCount(); ++i) {
+        ScheduleRecord record;
+        if (schedule.scheduleAt(i, record) && record.id == deleteScheduleId_) {
+          snprintf(line, sizeof(line), "Every %u Hours", record.intervalHours);
+          selectedScheduleFound = true;
+          break;
+        }
+      }
+      if (!selectedScheduleFound) snprintf(line, sizeof(line), "No longer active");
+      setLine(2, line);
+      setLine(3, "SAVE: YES BACK: NO");
       break;
     }
     case Screen::Notice:

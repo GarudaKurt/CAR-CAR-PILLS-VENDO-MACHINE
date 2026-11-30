@@ -84,13 +84,13 @@ const char *Schedule::durationName(DurationType type) {
 uint32_t Schedule::intervalSeconds(TimeSchedule interval) const {
   const uint8_t hours = (uint8_t)interval;
   if (database_.mode) {
-    // Preserve the old 4h=5min and 8h=8min mappings; new choices
-    // use one test minute per selected production hour.
+    // Preserve the established 4h=5min and 8h=8min mappings. Keep 6h
+    // and 12h test intervals distinct from those schedules.
     switch (interval) {
       case TimeSchedule::EveryFourHr: return 300UL;
       case TimeSchedule::EverySixHr: return 360UL;
       case TimeSchedule::EveryEightHr: return 480UL;
-      case TimeSchedule::EveryTwelveHr: return 720UL;
+      case TimeSchedule::EveryTwelveHr: return 600UL;
     }
   } else {
     return (uint32_t)hours * 3600UL;

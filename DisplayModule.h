@@ -14,7 +14,7 @@ class DisplayController {
   enum class Screen : uint8_t {
     Normal, MainMenu, SelectInterval, SelectDurationType,
     SelectDurationValue, SaveConfirm, ScheduleList, ScheduleDetails,
-    DeleteConfirm, Notice
+    DeleteScheduleList, DeleteConfirm, Notice
   };
 
   LiquidCrystal_I2C lcd_{LCD_I2C_ADDRESS, LCD_COLUMNS, LCD_ROWS};
@@ -40,6 +40,7 @@ class DisplayController {
   uint8_t durationValueSelection_ = 0;
   uint8_t viewIndex_ = 0;
   uint8_t detailPage_ = 0;
+  uint16_t deleteScheduleId_ = 0;
 
   void updateButtons();
   void handleModeButton(Schedule &schedule);
@@ -49,6 +50,7 @@ class DisplayController {
   void renderOptions(const char *title, uint8_t count);
   void renderScheduleList(Schedule &schedule);
   void renderScheduleDetails(Schedule &schedule);
+  void renderDeleteScheduleList(Schedule &schedule);
   void showNotice(const char *line1, const char *line2, const char *line3,
                   Screen returnTo, uint32_t durationMs = 2500UL);
   void setLine(uint8_t row, const char *text);
