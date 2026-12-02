@@ -17,6 +17,7 @@ The sketch reads but does not set the DS3231 clock. Set its date and time before
 
 ## Pin assignments and jumper wire colors
 
+<<<<<<< HEAD
 The table keeps the GPIO assignments used by the local firmware and applies the wire colors from the supplied remote README by component. Use the local pin numbers below when wiring this version.
 
 | Function | Mega pin | Jumper wire color |
@@ -50,6 +51,25 @@ All buttons use `INPUT_PULLUP`: connect one side to the assigned pin and the oth
 Use one IR sensor only. Connect its digital output to **pin 10**, power it according to the sensor module's rating, and connect its ground to the controller ground. Position the sensor where pills from every dispensing mechanism pass through its detection area. The former per-servo IR pins 11, 12, and 13 are not used as IR inputs.
 
 The controller reads the shared sensor only while a medication servo is dispensing. Since dispensing is serialized, the selected servo runs continuously until the shared IR sensor detects an item; that detection immediately detaches the active servo while the other servos remain detached. There is no elapsed-time stop for the medication servo. If the sensor does not detect an item, the servo continues running, so verify sensor alignment and operation before relying on the dispenser.
+=======
+| Function | Pin |
+| --- | ---: |
+| NEXT button | 41 Yellow Wire|
+| PREVIOUS button | 43 Green Wire|
+| SAVE / confirm / reminder acknowledgment button | 45 Blue Wire|
+| BACK / cancel button | 47 Violet Wire|
+| MODE / schedule-menu button | 39 Orange Wire|
+| Every 4 hours servo / IR sensor | 5 Green Wire / 11 Green Wire |
+| Every 6 hours servo / IR sensor | 6 Yellow Wire / 12 Yellow Wire |
+| Every 8 hours servo / IR sensor | 4 Blue Wire / 10 Blue Wire |
+| Every 12 hours servo/ IR sensor | 7 Orange Wire / 13 Orange Wire |
+| Spoon servo | 3 Violet Wire |
+| Relay / buzzer | 40 Yellow / 42 Green |
+| Green LED / red LED | 44 Blue / 46 Green |
+| LCD I2C | 21 SDA VIOLET / 22 SCL GRAY |
+| RTC I2C | SDA WHITE / SCL BROWN |
+All buttons use `INPUT_PULLUP`: connect one side to the assigned pin and the other side to GND. A pressed button reads LOW. The IR sensors are configured active-low; change `IR_ACTIVE_LEVEL` in `deviceConfig.h` if your sensor output polarity differs.
+>>>>>>> refs/remotes/origin/main
 
 ## Button controls
 
