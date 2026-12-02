@@ -13,7 +13,8 @@ class DisplayController {
  private:
   enum class Screen : uint8_t {
     Normal, MainMenu, SelectInterval, SelectDurationType,
-    SelectDurationValue, SaveConfirm, ScheduleList, ScheduleDetails,
+    SelectDurationValue, SelectStartPeriod, SelectStartHour,
+    SaveConfirm, ScheduleList, ScheduleDetails,
     DeleteScheduleList, DeleteConfirm, Notice
   };
 
@@ -38,6 +39,7 @@ class DisplayController {
   uint8_t intervalSelection_ = 0;
   uint8_t durationTypeSelection_ = 0;
   uint8_t durationValueSelection_ = 0;
+  uint8_t startPeriodSelection_ = 0;
   uint8_t viewIndex_ = 0;
   uint8_t detailPage_ = 0;
   uint16_t deleteScheduleId_ = 0;
@@ -47,7 +49,7 @@ class DisplayController {
   void handleMenuButtons(Schedule &schedule);
   void render(Schedule &schedule);
   void renderNormal(Schedule &schedule);
-  void renderOptions(const char *title, uint8_t count);
+  void renderOptions(Schedule &schedule, const char *title, uint8_t count);
   void renderScheduleList(Schedule &schedule);
   void renderScheduleDetails(Schedule &schedule);
   void renderDeleteScheduleList(Schedule &schedule);

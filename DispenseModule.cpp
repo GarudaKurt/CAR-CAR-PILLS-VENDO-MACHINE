@@ -73,7 +73,7 @@ void Controller::finishCurrent(Schedule &schedule, bool success) {
   noTone(Buzzer);
   buzzerOn_ = false;
   if (success) Serial.println(F("Dispensing and disinfection workflow complete."));
-  schedule.completeCurrent(activeScheduleId_);
+  schedule.completeCurrent(activeScheduleId_, success);
   activeScheduleId_ = 0;
   activeServoPin_ = 0;
   state_ = State::Ready;
@@ -95,7 +95,8 @@ void Controller::loop(Schedule &schedule) {
     } else {
       if (currentRecord.id != activeScheduleId_)
         enterAwaitAcknowledgment(currentRecord);
-      if (hasCurrent && schedule.isAcknowledged(currentRecord.id))
+      if (hasCurrent && schedule.isAcknowledged(currentRecord.id) &&
+          schedule.markDispensingStarted(currentRecord.id))
         startDispensing(currentRecord);
     }
   }
@@ -113,7 +114,9 @@ void Controller::loop(Schedule &schedule) {
   if (state_ == State::SpoonDelay &&
       (uint32_t)(millis() - stateStarted_) >= kSpoonDelayMs) {
     spoonServo_.write(SPOON_DISPENSE);
-    Serial.println(F("2-second IR response wait complete; Spoon servo to 180 degrees for 4 seconds."));
+    Serial.print(F("2-second IR response wait complete; Spoon servo to "));
+    Serial.print(SPOON_DISPENSE);
+    Serial.println(F(" degrees for 4 seconds."));
     stateStarted_ = millis();
     state_ = State::SpoonHold;
   }

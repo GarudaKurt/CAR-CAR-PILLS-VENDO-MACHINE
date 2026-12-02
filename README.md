@@ -92,12 +92,16 @@ MAIN MENU
     |      |     +-- Every 8 Hours
     |      |     +-- Every 12 Hours
     |      |
-    |      +-- Select Duration
-    |      |     +-- Days: 1, 3, or 5
-    |      |     +-- Weeks: 1, 2, or 3
-    |      |     +-- Months: 1, 6, or 12
+    |      +-- PRODUCTION: Select 1-30 calendar days
+    |      |     +-- Select AM or PM
+    |      |     +-- Select start hour (12:00 to 11:00)
+    |      |     +-- SAVE: store schedule
     |      |
-    |      +-- Save Schedule
+    |      +-- TEST: Select duration type/value
+    |            +-- Days: 1, 3, or 5
+    |            +-- Weeks: 1, 2, or 3
+    |            +-- Months: 1, 6, or 12
+    |            +-- SAVE: store schedule
     |
     +-- View Schedules
     |      +-- View Details
@@ -113,19 +117,22 @@ MAIN MENU
 
 The 20×4 LCD shows three options at a time when a list is longer than the available rows. The `>` marker moves with the selected option. Use NEXT to move downward and wrap to the first option after the last; press ENTER to select.
 
-To add a schedule:
+To add a schedule in **Production Mode**:
 
-1. Select **Add Schedule** and press SAVE.
-2. Choose one fixed interval: **4, 6, 8, or 12 hours**. Press ENTER. The menu automatically proceeds to duration selection.
-3. Choose **Days**, **Weeks**, or **Months** and press ENTER.
-4. Choose a duration and press ENTER: Days are 1, 3, or 5; Weeks are 1, 2, or 3; Months are 1, 6, or 12.
-5. Review the summary and press SAVE to create the schedule. BACK returns to the previous step.
+1. Select **Add Schedule**, choose an interval of **4, 6, 8, or 12 hours**, and press ENTER or SAVE.
+2. Choose the number of active calendar days from **1 to 30**, then confirm.
+3. Select **AM** or **PM**, then choose a start hour from **12:00** through **11:00** using NEXT.
+4. Press SAVE on the selected start hour to store the schedule in EEPROM. BACK returns to the previous step.
 
-The schedule starts at the DS3231's current date and time. Its first reminder is due one selected interval later. Its expiration timestamp is the activation time plus the selected duration. Month durations use calendar months and clamp to the last day of the target month when necessary (for example, January 31 plus one month expires on February's last day).
+The DS3231 creation date is the first schedule calendar date. The selected start hour is the daily interval anchor, and each next reminder is calculated by adding the selected 4/6/8/12-hour interval. If a start occurrence has already passed, elapsed occurrences are skipped and the next future occurrence is used. The schedule expires at midnight after the selected number of calendar dates: for example, a three-day schedule created on December 2 expires at 00:00 on December 5, regardless of its start hour. There is no immediate catch-up dispense for a dose missed while the controller was powered off.
+
+For example, if created before 8:00 AM on December 2 with a 4-hour interval for three days, reminders are due at 8:00 AM, 12:00 PM, 4:00 PM, and 8:00 PM on December 2; then at midnight, 4:00 AM, 8:00 AM, noon, 4:00 PM, and 8:00 PM on December 3 and 4. The schedule expires at the start of December 5.
+
+In **Test Mode**, the previous duration type and value menu remains available (Days 1/3/5, Weeks 1/2/3, Months 1/6/12), and the configured accelerated reminder intervals remain unchanged.
 
 Select **View Schedules** to browse active schedules and open their details. To remove one, select **Delete Schedules** from the main menu. The LCD shows up to three schedule choices with a `>` cursor; use NEXT to move the cursor through the list, then ENTER to open the confirmation prompt. Press SAVE to delete the highlighted schedule from EEPROM, or BACK to cancel and return to the delete list. When the final schedule is deleted, the controller returns to the main menu. Expired schedules are removed from EEPROM automatically.
 
-The firmware stores up to 12 active schedule records. Each record has a unique ID, interval, duration type/value, RTC start and expiration timestamps, next reminder time, and pending-reminder state. The EEPROM database has a version and checksum. Active schedules and pending reminders are restored after restart; a restored pending reminder still requires a fresh SAVE acknowledgment.
+The firmware stores up to 12 active schedule records. Each record stores its ID, interval, creation timestamp/date, optional 24-hour start hour, duration, expiration timestamp, next reminder, pending reminder, last successful completion timestamp, and dispensing-in-progress flag. EEPROM uses two checksummed banks with generation numbers so a power interruption during a write leaves the previous valid schedule database available. Version 1 records are migrated without discarding existing schedules. A pending reminder restored after restart still requires a fresh SAVE acknowledgment. If power fails after dispensing has started, the interrupted occurrence is skipped after reboot to prevent it from being dispensed a second time.
 
 ## Reminder intervals
 
@@ -142,15 +149,15 @@ TEST mode preserves the selected 4/6/8/12-hour configuration while shortening th
 
 In standby, the green LED on pin 44 stays on while the red LED on pin 42 and buzzer on pin 40 stay off. When a schedule becomes due, the controller blinks the red LED every 500 ms and plays a brief 880 Hz beep synchronized with each red-on pulse while waiting for acknowledgment. The beep lasts 120 ms, so it does not sound continuously. The buzzer stops when the reminder is acknowledged; red remains on during dispensing, and green returns when the workflow finishes. The interval selects the matching medication servo. The 4- and 12-hour servos use the forward command (`Servo.write(180)`); the 6- and 8-hour servos use the reverse command (`Servo.write(0)`). These are direction/speed commands for continuous-rotation servos, not exact angular positions. Only one medication servo can run at a time; the selected servo runs continuously until the shared IR sensor on pin 10 detects an item and detaches it. The medication servo has no elapsed-time stop; if the sensor fails to detect an item, the servo continues running.
 
-After an IR hit, the medication servo detaches immediately. The controller waits 2 seconds without blocking, then moves the Spoon to 180°, holds for 4 seconds, and returns to 0°. The disinfection relay then runs for 10 seconds and turns off. Multiple due schedules are handled one at a time. Missed intervals are skipped; unacknowledged pending reminders expire after one interval and never cause automatic dispensing.
+After an IR hit, the medication servo detaches immediately. The controller waits 2 seconds without blocking, then moves the Spoon to its configured dispense command (`SPOON_DISPENSE`, currently 110), holds for 4 seconds, and returns to `SPOON_HOME` (0). The disinfection relay then runs for 10 seconds and turns off. Multiple due schedules are handled one at a time. Missed intervals are skipped; unacknowledged pending reminders expire after one interval and never cause automatic dispensing.
 
 `Servo.detach()` stops the servo control pulses; it does not switch off servo power. Verify MG995 behavior on the assembled device before relying on it as the only stop mechanism.
 
 ## LCD and Serial Monitor
 
-The normal LCD screen shows the DS3231 date/time, `MODE: TEST` or `MODE: PRODUCTION`, the number of active schedules, and any due schedule. Menu screens show the available intervals, duration values, active schedule list, details, and delete confirmation.
+The normal LCD screen shows the DS3231 date/time, `MODE: TEST` or `MODE: PRODUCTION`, the number of active schedules, and any due schedule. Schedule detail pages show the interval, duration, configured start hour for Production schedules, expiration, and next due time.
 
-Open the Serial Monitor at **115200 baud** for RTC errors, mode changes, EEPROM schedule saves/deletes, reminder activation, acknowledgment, servo operation, IR detection, Spoon movement, and relay events.
+Open the Serial Monitor at **115200 baud** for RTC errors, mode changes, EEPROM migration/bank generation, schedule creation with next due and expiry times, reminders, acknowledgments, restart skips, dispensing, IR detection, Spoon movement, and relay events.
 
 ## Code organization
 

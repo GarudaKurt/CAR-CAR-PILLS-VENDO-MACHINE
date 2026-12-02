@@ -9,6 +9,7 @@ constexpr uint32_t kNavigationRepeatMs = 400UL;
 constexpr uint32_t kTestModeMinMs = 3000UL;
 constexpr uint32_t kProductionModeMinMs = 5000UL;
 constexpr uint32_t kMenuHoldMs = 15000UL;
+constexpr uint8_t kProductionMaxDurationDays = 30;
 
 const uint8_t kMenuButtonPins[] = {BtnNext, BtnEnter, BtnSave, BtnBack};
 const uint8_t kIntervalChoices[] = {4, 6, 8, 12};
@@ -231,7 +232,12 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
     if (confirmSelection) {
       intervalSelection_ = selection_;
       selection_ = 0;
-      screen_ = Screen::SelectDurationType;
+      if (schedule.isTestMode()) {
+        screen_ = Screen::SelectDurationType;
+      } else {
+        durationTypeSelection_ = (uint8_t)DurationType::Days;
+        screen_ = Screen::SelectDurationValue;
+      }
     }
     if (back) screen_ = Screen::MainMenu;
     return;
@@ -253,15 +259,71 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
   }
 
   if (screen_ == Screen::SelectDurationValue) {
-    const uint8_t count = durationOptionCount(durationTypeSelection_);
+    const bool testMode = schedule.isTestMode();
+    const uint8_t count = testMode
+        ? durationOptionCount(durationTypeSelection_)
+        : kProductionMaxDurationDays;
     if (next) moveSelection(count);
     if (confirmSelection) {
       durationValueSelection_ = selection_;
-      screen_ = Screen::SaveConfirm;
+      if (testMode) {
+        screen_ = Screen::SaveConfirm;
+      } else {
+        startPeriodSelection_ = 0;
+        selection_ = 0;
+        screen_ = Screen::SelectStartPeriod;
+      }
     }
     if (back) {
-      screen_ = Screen::SelectDurationType;
-      selection_ = durationTypeSelection_;
+      if (testMode) {
+        screen_ = Screen::SelectDurationType;
+        selection_ = durationTypeSelection_;
+      } else {
+        screen_ = Screen::SelectInterval;
+        selection_ = intervalSelection_;
+      }
+    }
+    return;
+  }
+
+  if (screen_ == Screen::SelectStartPeriod) {
+    if (next) moveSelection(2);
+    if (confirmSelection) {
+      startPeriodSelection_ = selection_;
+      selection_ = 0;
+      screen_ = Screen::SelectStartHour;
+    }
+    if (back) {
+      screen_ = Screen::SelectDurationValue;
+      selection_ = durationValueSelection_;
+    }
+    return;
+  }
+
+  if (screen_ == Screen::SelectStartHour) {
+    if (next) moveSelection(12);
+    if (save) {
+      const uint8_t days = durationValueSelection_ + 1;
+      const uint8_t hour12 = selection_ == 0 ? 12 : selection_;
+      const uint8_t hour24 = (hour12 % 12) + (startPeriodSelection_ ? 12 : 0);
+      uint16_t id = 0;
+      if (schedule.createProductionSchedule(
+              (TimeSchedule)kIntervalChoices[intervalSelection_], days,
+              hour24, id)) {
+        char line2[LCD_COLUMNS + 1];
+        char line3[LCD_COLUMNS + 1];
+        snprintf(line2, sizeof(line2), "Every %uh for %u days",
+                 kIntervalChoices[intervalSelection_], days);
+        snprintf(line3, sizeof(line3), "Start %u:00 %s", hour12,
+                 startPeriodSelection_ ? "PM" : "AM");
+        showNotice("SCHEDULE SAVED", line2, line3, Screen::Normal, 3500UL);
+      } else {
+        showNotice("SAVE FAILED", "Check RTC, time,", "or schedule limit", Screen::MainMenu);
+      }
+    }
+    if (back) {
+      screen_ = Screen::SelectStartPeriod;
+      selection_ = startPeriodSelection_;
     }
     return;
   }
@@ -364,7 +426,8 @@ void DisplayController::handleMenuButtons(Schedule &schedule) {
   }
 }
 
-void DisplayController::renderOptions(const char *title, uint8_t count) {
+void DisplayController::renderOptions(Schedule &schedule, const char *title,
+                                      uint8_t count) {
   setLine(0, title);
   char line[LCD_COLUMNS + 1];
   uint8_t firstVisible = 0;
@@ -384,6 +447,19 @@ void DisplayController::renderOptions(const char *title, uint8_t count) {
       label = mainOptions[option];
     } else if (screen_ == Screen::SelectInterval) {
       snprintf(line, sizeof(line), "Every %u Hours", kIntervalChoices[option]);
+      label = line;
+    } else if (screen_ == Screen::SelectStartPeriod) {
+      static const char *periods[] = {"AM", "PM"};
+      label = periods[option];
+    } else if (screen_ == Screen::SelectStartHour) {
+      const uint8_t hour = option == 0 ? 12 : option;
+      snprintf(line, sizeof(line), "%u:00 %s", hour,
+               startPeriodSelection_ ? "PM" : "AM");
+      label = line;
+    } else if (screen_ == Screen::SelectDurationValue &&
+               !schedule.isTestMode()) {
+      const uint8_t days = option + 1;
+      snprintf(line, sizeof(line), "%u Day%s", days, days == 1 ? "" : "s");
       label = line;
     } else if (screen_ == Screen::SelectDurationType) {
       label = Schedule::durationName((DurationType)option);
@@ -481,7 +557,14 @@ void DisplayController::renderScheduleDetails(Schedule &schedule) {
     setLine(2, line);
     formatShortDate(record.startEpoch, line, sizeof(line));
     char startLine[LCD_COLUMNS + 1];
-    snprintf(startLine, sizeof(startLine), "Start %s", line);
+    if (record.usesStartTime) {
+      const uint8_t hour12 = record.startHour % 12 == 0
+          ? 12 : record.startHour % 12;
+      snprintf(startLine, sizeof(startLine), "Daily %u:00 %s", hour12,
+               record.startHour >= 12 ? "PM" : "AM");
+    } else {
+      snprintf(startLine, sizeof(startLine), "Start %s", line);
+    }
     setLine(3, startLine);
   } else {
     formatShortDate(record.expirationEpoch, line, sizeof(line));
@@ -534,19 +617,28 @@ void DisplayController::render(Schedule &schedule) {
       renderNormal(schedule);
       break;
     case Screen::MainMenu:
-      renderOptions("MAIN MENU", 4);
+      renderOptions(schedule, "MAIN MENU", 4);
       break;
     case Screen::SelectInterval:
-      renderOptions("SELECT TIME INTERVAL", 4);
+      renderOptions(schedule, "SELECT INTERVAL", 4);
       break;
     case Screen::SelectDurationType:
-      renderOptions("SELECT DURATION", 3);
+      renderOptions(schedule, "SELECT DURATION", 3);
       break;
     case Screen::SelectDurationValue: {
       static const char *titles[] = {"SELECT DAYS", "SELECT WEEKS", "SELECT MONTHS"};
-      renderOptions(titles[durationTypeSelection_], 3);
+      if (schedule.isTestMode())
+        renderOptions(schedule, titles[durationTypeSelection_], 3);
+      else
+        renderOptions(schedule, "SCHEDULE DAYS", kProductionMaxDurationDays);
       break;
     }
+    case Screen::SelectStartPeriod:
+      renderOptions(schedule, "SELECT AM OR PM", 2);
+      break;
+    case Screen::SelectStartHour:
+      renderOptions(schedule, startPeriodSelection_ ? "START HOUR PM" : "START HOUR AM", 12);
+      break;
     case Screen::SaveConfirm: {
       setLine(0, "SAVE SCHEDULE?");
       snprintf(line, sizeof(line), "Every %u Hours", kIntervalChoices[intervalSelection_]);

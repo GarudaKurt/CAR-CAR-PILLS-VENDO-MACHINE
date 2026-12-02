@@ -7,6 +7,42 @@
 namespace {
 constexpr uint8_t kStatusActive = 1;
 constexpr uint8_t kStatusExpired = 2;
+constexpr uint8_t kLegacyDatabaseVersion = 1;
+
+struct LegacyScheduleRecordV1 {
+  uint16_t id;
+  uint8_t intervalHours;
+  uint8_t durationType;
+  uint8_t durationValue;
+  uint8_t status;
+  uint8_t reminderPending;
+  uint8_t reserved;
+  uint32_t startEpoch;
+  uint32_t expirationEpoch;
+  uint32_t nextReminderEpoch;
+  uint32_t pendingEpoch;
+};
+
+struct LegacyDatabaseV1 {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t mode;
+  uint8_t count;
+  uint8_t reserved;
+  uint16_t nextId;
+  LegacyScheduleRecordV1 records[12];
+  uint16_t checksum;
+};
+
+uint16_t checksumBytes(const uint8_t *bytes, size_t length) {
+  uint16_t crc = 0xFFFF;
+  for (size_t i = 0; i < length; ++i) {
+    crc ^= (uint16_t)bytes[i] << 8;
+    for (uint8_t bit = 0; bit < 8; ++bit)
+      crc = (crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1;
+  }
+  return crc;
+}
 
 bool leapYear(uint16_t year) {
   return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
@@ -25,6 +61,10 @@ uint32_t toEpoch(uint16_t year, uint8_t month, uint8_t day,
   for (uint8_t m = 1; m < month; ++m) days += daysInMonth(year, m);
   days += day - 1;
   return days * 86400UL + hour * 3600UL + minute * 60UL + second;
+}
+
+uint32_t midnightEpoch(uint32_t epoch) {
+  return epoch - (epoch % 86400UL);
 }
 
 void fromEpoch(uint32_t epoch, uint16_t &year, uint8_t &month, uint8_t &day,
@@ -100,20 +140,19 @@ uint32_t Schedule::intervalSeconds(TimeSchedule interval) const {
 
 uint16_t Schedule::checksum(const Database &db) const {
   const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&db);
-  uint16_t crc = 0xFFFF;
-  for (size_t i = 0; i < offsetof(Database, checksum); ++i) {
-    crc ^= (uint16_t)bytes[i] << 8;
-    for (uint8_t bit = 0; bit < 8; ++bit)
-      crc = (crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1;
-  }
-  return crc;
+  return checksumBytes(bytes, offsetof(Database, checksum));
 }
 
 void Schedule::saveDatabase() {
   database_.magic = kDatabaseMagic;
   database_.version = kDatabaseVersion;
+  ++database_.generation;
   database_.checksum = checksum(database_);
-  EEPROM.put(kEepromAddress, database_);
+  const uint8_t targetBank = activeEepromBank_ == 0 ? 1 : 0;
+  const int targetAddress = kEepromAddress +
+      (int)targetBank * (int)sizeof(Database);
+  EEPROM.put(targetAddress, database_);
+  activeEepromBank_ = targetBank;
 }
 
 bool Schedule::validInterval(TimeSchedule interval) const {
@@ -132,32 +171,120 @@ bool Schedule::validateDuration(DurationType type, uint8_t value) const {
   return false;
 }
 
+bool Schedule::validDatabase(const Database &candidate) const {
+  if (candidate.magic != kDatabaseMagic ||
+      candidate.version != kDatabaseVersion || candidate.mode > 1 ||
+      candidate.count > kMaxSchedules || candidate.nextId == 0 ||
+      candidate.checksum != checksum(candidate)) return false;
+
+  for (uint8_t i = 0; i < candidate.count; ++i) {
+    const ScheduleRecord &record = candidate.records[i];
+    const bool validStoredDuration = record.usesStartTime
+        ? record.durationType == (uint8_t)DurationType::Days &&
+          record.durationValue >= 1 && record.durationValue <= 30 &&
+          record.startHour < 24
+        : validateDuration((DurationType)record.durationType, record.durationValue);
+    if (record.id == 0 || !validInterval((TimeSchedule)record.intervalHours) ||
+        record.usesStartTime > 1 || record.dispenseInProgress > 1 ||
+        record.reminderPending > 1 || !validStoredDuration ||
+        record.status != kStatusActive || record.startEpoch >= record.expirationEpoch ||
+        record.nextReminderEpoch < record.startEpoch) return false;
+  }
+  return true;
+}
+
 void Schedule::loadDatabase() {
-  EEPROM.get(kEepromAddress, database_);
-  bool valid = database_.magic == kDatabaseMagic &&
-               database_.version == kDatabaseVersion &&
-               database_.mode <= 1 && database_.count <= kMaxSchedules &&
-               database_.nextId != 0 && database_.checksum == checksum(database_);
-  if (valid) {
-    for (uint8_t i = 0; i < database_.count; ++i) {
-      const ScheduleRecord &record = database_.records[i];
-      if (record.id == 0 || !validInterval((TimeSchedule)record.intervalHours) ||
-          !validateDuration((DurationType)record.durationType, record.durationValue) ||
-          record.status != kStatusActive || record.startEpoch >= record.expirationEpoch ||
-          record.nextReminderEpoch < record.startEpoch) {
-        valid = false;
-        break;
-      }
+  Database bank0{};
+  Database bank1{};
+  EEPROM.get(kEepromAddress, bank0);
+  EEPROM.get(kEepromAddress + (int)sizeof(Database), bank1);
+  const bool bank0Valid = validDatabase(bank0);
+  const bool bank1Valid = validDatabase(bank1);
+  if (bank0Valid || bank1Valid) {
+    if (bank0Valid && bank1Valid) {
+      activeEepromBank_ = (int32_t)(bank1.generation - bank0.generation) > 0 ? 1 : 0;
+    } else {
+      activeEepromBank_ = bank1Valid ? 1 : 0;
     }
+    database_ = activeEepromBank_ == 0 ? bank0 : bank1;
+    Serial.print(F("Loaded EEPROM schedule bank "));
+    Serial.print(activeEepromBank_);
+    Serial.print(F(" generation "));
+    Serial.println(database_.generation);
+    return;
   }
 
-  if (!valid) {
-    memset(&database_, 0, sizeof(database_));
-    database_.mode = TEST_MODE ? 1 : 0;
-    database_.nextId = 1;
-    saveDatabase();
-    Serial.println(F("EEPROM schedule data invalid or uninitialized; defaults loaded."));
+  struct Header { uint32_t magic; uint8_t version; } header;
+  EEPROM.get(kEepromAddress, header);
+  if (header.magic == kDatabaseMagic && header.version == kLegacyDatabaseVersion) {
+    LegacyDatabaseV1 legacy;
+    EEPROM.get(kEepromAddress, legacy);
+    bool legacyValid = legacy.magic == kDatabaseMagic &&
+                       legacy.version == kLegacyDatabaseVersion &&
+                       legacy.mode <= 1 && legacy.count <= kMaxSchedules &&
+                       legacy.nextId != 0 &&
+                       legacy.checksum == checksumBytes(
+                           reinterpret_cast<const uint8_t *>(&legacy),
+                           offsetof(LegacyDatabaseV1, checksum));
+    if (legacyValid) {
+      for (uint8_t i = 0; i < legacy.count; ++i) {
+        const LegacyScheduleRecordV1 &oldRecord = legacy.records[i];
+        if (oldRecord.id == 0 ||
+            !validInterval((TimeSchedule)oldRecord.intervalHours) ||
+            !validateDuration((DurationType)oldRecord.durationType,
+                              oldRecord.durationValue) ||
+            oldRecord.status != kStatusActive ||
+            oldRecord.startEpoch >= oldRecord.expirationEpoch ||
+            oldRecord.nextReminderEpoch < oldRecord.startEpoch) {
+          legacyValid = false;
+          break;
+        }
+      }
+    }
+
+    if (legacyValid) {
+      memset(&database_, 0, sizeof(database_));
+      database_.magic = kDatabaseMagic;
+      database_.version = kDatabaseVersion;
+      database_.mode = legacy.mode;
+      database_.count = legacy.count;
+      database_.reserved = legacy.reserved;
+      database_.nextId = legacy.nextId;
+      database_.generation = 0;
+      for (uint8_t i = 0; i < legacy.count; ++i) {
+        const LegacyScheduleRecordV1 &oldRecord = legacy.records[i];
+        ScheduleRecord &record = database_.records[i];
+        record.id = oldRecord.id;
+        record.intervalHours = oldRecord.intervalHours;
+        record.durationType = oldRecord.durationType;
+        record.durationValue = oldRecord.durationValue;
+        record.status = oldRecord.status;
+        record.reminderPending = oldRecord.reminderPending;
+        record.reserved = oldRecord.reserved;
+        record.startEpoch = oldRecord.startEpoch;
+        record.expirationEpoch = oldRecord.expirationEpoch;
+        record.nextReminderEpoch = oldRecord.nextReminderEpoch;
+        record.pendingEpoch = oldRecord.pendingEpoch;
+        record.usesStartTime = 0;
+        record.startHour = 0;
+        record.dispenseInProgress = 0;
+        record.reserved2 = 0;
+        record.lastCompletedEpoch = 0;
+      }
+      activeEepromBank_ = 0;
+      saveDatabase();
+      Serial.println(F("EEPROM schedules migrated from version 1 to version 2."));
+      return;
+    }
+    Serial.println(F("ERROR: legacy EEPROM schedule data is invalid; loading defaults."));
   }
+
+  memset(&database_, 0, sizeof(database_));
+  database_.mode = TEST_MODE ? 1 : 0;
+  database_.nextId = 1;
+  activeEepromBank_ = 0;
+  saveDatabase();
+  Serial.println(F("EEPROM schedule data invalid or uninitialized; defaults loaded."));
 }
 
 bool Schedule::readRtc(uint32_t &epoch) const {
@@ -184,6 +311,23 @@ uint32_t Schedule::expirationFrom(uint32_t startEpoch, DurationType type,
   return toEpoch(year, month, day, hour, minute, second);
 }
 
+uint32_t Schedule::calendarDayExpiration(uint32_t creationEpoch, uint8_t days) const {
+  return midnightEpoch(creationEpoch) + (uint32_t)days * 86400UL;
+}
+
+uint32_t Schedule::firstScheduledEpoch(const ScheduleRecord &record, uint32_t now,
+                                      bool strictlyAfter) const {
+  const uint32_t interval = (uint32_t)record.intervalHours * 3600UL;
+  const uint32_t anchor = midnightEpoch(record.startEpoch) +
+                          (uint32_t)record.startHour * 3600UL;
+  if (now < anchor) return anchor;
+
+  const uint32_t elapsed = now - anchor;
+  uint32_t steps = elapsed / interval;
+  if ((elapsed % interval) != 0 || strictlyAfter) ++steps;
+  return anchor + steps * interval;
+}
+
 void Schedule::begin() {
   Wire.begin();
   rtcStarted_ = rtc.begin();
@@ -198,11 +342,42 @@ void Schedule::begin() {
 
 bool Schedule::createSchedule(TimeSchedule interval, DurationType durationType,
                               uint8_t durationValue, uint16_t &createdId) {
-  if (!validInterval(interval) || !validateDuration(durationType, durationValue) ||
-      database_.count >= kMaxSchedules) return false;
+  return addSchedule(interval, durationType, durationValue, 0, false, createdId);
+}
+
+bool Schedule::createProductionSchedule(TimeSchedule interval, uint8_t durationDays,
+                                        uint8_t startHour, uint16_t &createdId) {
+  return addSchedule(interval, DurationType::Days, durationDays, startHour, true,
+                     createdId);
+}
+
+bool Schedule::addSchedule(TimeSchedule interval, DurationType durationType,
+                           uint8_t durationValue, uint8_t startHour,
+                           bool usesStartTime, uint16_t &createdId) {
+  const bool validDuration = usesStartTime
+      ? durationType == DurationType::Days && durationValue >= 1 &&
+        durationValue <= 30 && startHour < 24
+      : validateDuration(durationType, durationValue);
+  if (!validInterval(interval) || !validDuration || database_.count >= kMaxSchedules)
+    return false;
   uint32_t now;
   if (!readRtc(now)) {
     Serial.println(F("ERROR: schedule not saved; DS3231 time is invalid."));
+    return false;
+  }
+
+  ScheduleRecord pendingRecord{};
+  pendingRecord.intervalHours = (uint8_t)interval;
+  pendingRecord.startEpoch = now;
+  pendingRecord.startHour = startHour;
+  const uint32_t firstReminder = usesStartTime
+      ? firstScheduledEpoch(pendingRecord, now, false)
+      : now + intervalSeconds(interval);
+  const uint32_t expiration = usesStartTime
+      ? calendarDayExpiration(now, durationValue)
+      : expirationFrom(now, durationType, durationValue);
+  if (firstReminder >= expiration) {
+    Serial.println(F("ERROR: no scheduled dispensing time remains before expiration."));
     return false;
   }
 
@@ -229,8 +404,12 @@ bool Schedule::createSchedule(TimeSchedule interval, DurationType durationType,
   record.durationValue = durationValue;
   record.status = kStatusActive;
   record.startEpoch = now;
-  record.expirationEpoch = expirationFrom(now, durationType, durationValue);
-  record.nextReminderEpoch = now + intervalSeconds(interval);
+  record.expirationEpoch = expiration;
+  record.usesStartTime = usesStartTime ? 1 : 0;
+  record.startHour = startHour;
+  record.dispenseInProgress = 0;
+  record.lastCompletedEpoch = 0;
+  record.nextReminderEpoch = firstReminder;
   createdId = record.id;
   saveDatabase();
 
@@ -238,7 +417,13 @@ bool Schedule::createSchedule(TimeSchedule interval, DurationType durationType,
   Serial.print(F(" ")); Serial.print(scheduleName(interval));
   Serial.print(F(" for ")); Serial.print(durationValue);
   Serial.print(' '); Serial.print(durationName(durationType));
+  if (usesStartTime) {
+    Serial.print(F("; selected daily start "));
+    if (startHour < 10) Serial.print('0'); Serial.print(startHour);
+    Serial.print(F(":00"));
+  }
   Serial.print(F("; starts ")); printDateTime(record.startEpoch);
+  Serial.print(F("; next dose ")); printDateTime(record.nextReminderEpoch);
   Serial.print(F("; expires ")); printDateTime(record.expirationEpoch);
   Serial.println();
   return true;
@@ -295,15 +480,39 @@ bool Schedule::isAcknowledged(uint16_t id) const {
   return id != 0 && acknowledgedId_ == id;
 }
 
-void Schedule::completeCurrent(uint16_t id) {
+bool Schedule::markDispensingStarted(uint16_t id) {
+  for (uint8_t i = 0; i < database_.count; ++i) {
+    ScheduleRecord &record = database_.records[i];
+    if (record.id == id && record.reminderPending && !record.dispenseInProgress) {
+      record.dispenseInProgress = 1;
+      saveDatabase();
+      Serial.print(F("Dispensing start persisted for schedule #"));
+      Serial.println(id);
+      return true;
+    }
+  }
+  Serial.print(F("ERROR: refusing duplicate or invalid dispense start for schedule #"));
+  Serial.println(id);
+  return false;
+}
+
+void Schedule::completeCurrent(uint16_t id, bool successful) {
   for (uint8_t i = 0; i < database_.count; ++i) {
     ScheduleRecord &record = database_.records[i];
     if (record.id == id) {
+      if (successful) {
+        uint32_t completedAt = currentEpoch_;
+        if (readRtc(completedAt)) record.lastCompletedEpoch = completedAt;
+        else record.lastCompletedEpoch = currentEpoch_;
+      }
       record.reminderPending = 0;
       record.pendingEpoch = 0;
+      record.dispenseInProgress = 0;
       acknowledgedId_ = 0;
       saveDatabase();
-      Serial.print(F("Dispensing request completed for schedule #")); Serial.println(id);
+      Serial.print(successful ? F("Dispensing completed for schedule #")
+                              : F("Dispensing request ended without success for schedule #"));
+      Serial.println(id);
       return;
     }
   }
@@ -334,13 +543,50 @@ bool Schedule::setTestMode(bool testMode) {
     return false;
   }
   database_.mode = requested;
-  for (uint8_t i = 0; i < database_.count; ++i)
-    database_.records[i].nextReminderEpoch = now +
-      intervalSeconds((TimeSchedule)database_.records[i].intervalHours);
+  for (uint8_t i = 0; i < database_.count; ++i) {
+    ScheduleRecord &record = database_.records[i];
+    if (record.usesStartTime && !testMode) {
+      record.nextReminderEpoch = firstScheduledEpoch(record, now, true);
+    } else {
+      record.nextReminderEpoch = now +
+          intervalSeconds((TimeSchedule)record.intervalHours);
+    }
+  }
   saveDatabase();
   Serial.print(F("Operating mode changed to "));
   Serial.println(testMode ? F("TEST") : F("PRODUCTION"));
   return true;
+}
+
+void Schedule::recoverAfterRestart(uint32_t now) {
+  bool changed = false;
+  for (uint8_t i = 0; i < database_.count; ++i) {
+    ScheduleRecord &record = database_.records[i];
+    if (record.dispenseInProgress) {
+      Serial.print(F("Interrupted dispensing found after restart; skipping this dose for schedule #"));
+      Serial.println(record.id);
+      record.dispenseInProgress = 0;
+      record.reminderPending = 0;
+      record.pendingEpoch = 0;
+      changed = true;
+    }
+
+    if (!record.reminderPending && record.nextReminderEpoch <= now) {
+      if (record.usesStartTime && !database_.mode) {
+        record.nextReminderEpoch = firstScheduledEpoch(record, now, true);
+      } else {
+        const uint32_t interval = intervalSeconds(
+            (TimeSchedule)record.intervalHours);
+        const uint32_t lateBy = now - record.nextReminderEpoch;
+        const uint32_t skipped = lateBy / interval + 1;
+        record.nextReminderEpoch += skipped * interval;
+      }
+      Serial.print(F("Missed dose during restart skipped for schedule #"));
+      Serial.println(record.id);
+      changed = true;
+    }
+  }
+  if (changed) saveDatabase();
 }
 
 void Schedule::processSchedules(uint32_t now) {
@@ -359,6 +605,11 @@ void Schedule::processSchedules(uint32_t now) {
       Serial.println(record.id);
       removeAt(index);
       changed = true;
+      continue;
+    }
+
+    if (record.dispenseInProgress) {
+      ++index;
       continue;
     }
 
@@ -407,5 +658,9 @@ void Schedule::loop() {
   }
   rtcReady_ = true;
   currentEpoch_ = now;
+  if (bootRecoveryPending_) {
+    recoverAfterRestart(now);
+    bootRecoveryPending_ = false;
+  }
   processSchedules(now);
 }
